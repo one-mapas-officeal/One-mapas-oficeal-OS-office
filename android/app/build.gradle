@@ -1,0 +1,24 @@
+plugins { id "com.android.application" }
+
+android {
+    namespace "br.com.onemapas.isorunner"
+    compileSdk 34
+    defaultConfig {
+        applicationId "br.com.onemapas.isorunner"
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName "0.1.0"
+    }
+    // Assinado com a chave de debug: serve para instalar direto; para loja, use uma chave própria.
+    buildTypes { release { signingConfig signingConfigs.debug } }
+}
+
+// A página do emulador é a mesma da raiz do repositório (iso-runner.html): um só lugar para editar.
+tasks.register("copiarRunner", Copy) {
+    from "../../iso-runner.html"
+    into layout.buildDirectory.dir("generated/assets")
+}
+android.sourceSets.main.assets.srcDir layout.buildDirectory.dir("generated/assets")
+tasks.named("preBuild") { dependsOn "copiarRunner" }
+tasks.configureEach { if (it.name.contains("Lint")) dependsOn "copiarRunner" }
