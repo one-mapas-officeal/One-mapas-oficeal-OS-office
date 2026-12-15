@@ -2,38 +2,28 @@ package app.claudetermux;
 
 import android.app.*;
 import android.content.*;
-import android.net.Uri;
 import android.os.*;
 import android.provider.DocumentsContract;
 import android.view.Gravity;
 import android.widget.*;
-import java.io.*;
-import java.net.*;
-import java.nio.file.Paths;
+import java.io.InputStream;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.json.*;
 
+/** Chat que roda o Claude Code (já logado no proot Ubuntu do Termux) na pasta escolhida. Sem chave de API. */
 public class Main extends Activity {
   static final String PERM = "com.termux.permission.RUN_COMMAND";
-  static final String MODEL = "claude-sonnet-5-5";
-  static final String SYSTEM = "Você é um assistente dentro de um app Android. Fale em português do Brasil. "
-    + "Você tem a ferramenta bash, que roda comandos no Termux dentro da pasta escolhida pelo usuário. "
-    + "Trabalhe só dentro dessa pasta; use caminhos relativos. Fora dela o usuário será perguntado antes de cada comando. "
-    + "Não peça permissão por conta própria: apenas execute.";
-  // Comandos que mexem fora da pasta sem citar caminho.
-  static final Set<String> ASK = new HashSet<>(Arrays.asList(
-    "pkg", "apt", "apt-get", "dpkg", "sudo", "su", "pip", "pip3", "eval", "source", "termux-setup-storage"));
+  static final String TERMUX_BIN = "/data/data/com.termux/files/usr/bin/";
   static final AtomicInteger REQ = new AtomicInteger();
 
   SharedPreferences sp;
-  EditText key, dir, in;
+  EditText dir, in;
   TextView log;
   ScrollView sv;
-  final JSONArray msgs = new JSONArray();
+  String session = "";
   volatile boolean busy;
-  volatile String folder, apiKey;
 
   @Override protected void onCreate(Bundle s) {
     super.onCreate(s);
@@ -43,12 +33,6 @@ public class Main extends Activity {
     LinearLayout root = new LinearLayout(this);
     root.setOrientation(LinearLayout.VERTICAL);
     root.setPadding(24, 48, 24, 24);
-
-    key = new EditText(this);
-    key.setHint("Chave da API Anthropic (sk-ant-...)");
-    key.setInputType(0x81); // texto + senha
-    key.setText(sp.getString("key", ""));
-    root.addView(key);
 
     LinearLayout row = new LinearLayout(this);
     dir = new EditText(this);
@@ -79,78 +63,56 @@ public class Main extends Activity {
     root.addView(bar);
     setContentView(root);
 
-    say("Antes de usar: no Termux rode  termux-setup-storage  e coloque  allow-external-apps=true  em ~/.termux/termux.properties (depois feche e abra o Termux).");
+    say("Antes de usar: (1) no Termux rode termux-setup-storage; (2) ponha allow-external-apps=true em ~/.termux/termux.properties e reabra o Termux; "
+      + "(3) tenha o Claude Code logado em proot-distro login ubuntu.");
   }
 
   @Override protected void onActivityResult(int rc, int res, Intent d) {
     if (rc != 2 || d == null || d.getData() == null) return;
-    // content://...tree/primary%3AFoo -> /storage/emulated/0/Foo
+    // tree/primary:Foo -> /storage/emulated/0/Foo
     String[] p = DocumentsContract.getTreeDocumentId(d.getData()).split(":", 2);
     String base = p[0].equals("primary") ? "/storage/emulated/0" : "/storage/" + p[0];
     dir.setText(p.length > 1 && !p[1].isEmpty() ? base + "/" + p[1] : base);
+    session = ""; // pasta nova = conversa nova
   }
 
   void send() {
-    String t = in.getText().toString().trim();
-    folder = dir.getText().toString().trim();
-    apiKey = key.getText().toString().trim();
+    String t = in.getText().toString().trim(), folder = dir.getText().toString().trim();
     if (busy || t.isEmpty()) return;
-    if (apiKey.isEmpty() || !folder.startsWith("/")) { toast("Informe a chave e a pasta (caminho absoluto)."); return; }
-    sp.edit().putString("key", apiKey).putString("dir", folder).apply();
+    if (!folder.startsWith("/")) { Toast.makeText(this, "Informe a pasta (caminho absoluto).", Toast.LENGTH_LONG).show(); return; }
+    sp.edit().putString("dir", folder).apply();
     in.setText("");
     say("Você: " + t);
-    try { msgs.put(new JSONObject().put("role", "user").put("content", t)); } catch (JSONException e) { return; }
-    new Thread(this::loop).start();
+    new Thread(() -> chat(folder, t)).start();
   }
 
-  void loop() {
+  void chat(String folder, String msg) {
     busy = true;
     try {
-      for (int n = 0; n < 25; n++) {
-        JSONObject r = api();
-        JSONArray c = r.getJSONArray("content");
-        msgs.put(new JSONObject().put("role", "assistant").put("content", c));
-        JSONArray results = new JSONArray();
-        for (int j = 0; j < c.length(); j++) {
-          JSONObject b = c.getJSONObject(j);
-          String type = b.getString("type");
-          if (type.equals("text")) say("Claude: " + b.getString("text"));
-          else if (type.equals("tool_use"))
-            results.put(new JSONObject().put("type", "tool_result").put("tool_use_id", b.getString("id"))
-              .put("content", run(b.getJSONObject("input").optString("command"))));
+      boolean allow = false;
+      for (int n = 0; n < 5; n++) {
+        String out = exec(folder, msg, allow);
+        JSONObject r = parse(out);
+        if (r == null) { say("Resposta inesperada:\n" + cut(out, 1500)); return; }
+        session = r.optString("session_id", session);
+        say("Claude: " + r.optString("result"));
+        // Comandos que o hook mandou perguntar (fora da pasta).
+        JSONArray den = r.optJSONArray("permission_denials");
+        StringBuilder cmds = new StringBuilder();
+        for (int i = 0; den != null && i < den.length(); i++) {
+          JSONObject in = den.getJSONObject(i).optJSONObject("tool_input");
+          if (in != null && in.has("command")) cmds.append(in.getString("command")).append("\n");
         }
-        if (results.length() == 0) break;
-        msgs.put(new JSONObject().put("role", "user").put("content", results));
+        if (cmds.length() == 0 || !ask(cmds.toString())) return;
+        allow = true;
+        msg = "O usuário autorizou rodar fora da pasta. Execute agora o que ficou pendente.";
       }
     } catch (Exception e) {
       say("Erro: " + e.getMessage());
     } finally { busy = false; }
   }
 
-  JSONObject api() throws Exception {
-    JSONObject tool = new JSONObject().put("name", "bash").put("description", "Roda um comando bash no Termux, na pasta do usuário.")
-      .put("input_schema", new JSONObject().put("type", "object")
-        .put("properties", new JSONObject().put("command", new JSONObject().put("type", "string")))
-        .put("required", new JSONArray().put("command")));
-    JSONObject body = new JSONObject().put("model", MODEL).put("max_tokens", 4096).put("system", SYSTEM)
-      .put("tools", new JSONArray().put(tool)).put("messages", msgs);
-    HttpURLConnection h = (HttpURLConnection) new URL("https://api.anthropic.com/v1/messages").openConnection();
-    h.setRequestMethod("POST");
-    h.setDoOutput(true);
-    h.setReadTimeout(120000);
-    h.setRequestProperty("x-api-key", apiKey);
-    h.setRequestProperty("anthropic-version", "2023-06-01");
-    h.setRequestProperty("content-type", "application/json");
-    h.getOutputStream().write(body.toString().getBytes("UTF-8"));
-    InputStream is = h.getResponseCode() < 400 ? h.getInputStream() : h.getErrorStream();
-    String s = new Scanner(is, "UTF-8").useDelimiter("\\A").next();
-    if (h.getResponseCode() >= 400) throw new IOException("API " + h.getResponseCode() + ": " + s);
-    return new JSONObject(s);
-  }
-
-  String run(String cmd) {
-    if (outside(cmd, folder) && !ask(cmd)) { say("(negado) $ " + cmd); return "O usuário negou este comando."; }
-    say("$ " + cmd);
+  String exec(String folder, String msg, boolean allow) throws Exception {
     String id = UUID.randomUUID().toString();
     BlockingQueue<Bundle> q = new LinkedBlockingQueue<>();
     ResultReceiver.Q.put(id, q);
@@ -159,53 +121,48 @@ public class Main extends Activity {
         new Intent(this, ResultReceiver.class).putExtra("id", id),
         PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
       startService(new Intent("com.termux.RUN_COMMAND").setClassName("com.termux", "com.termux.app.RunCommandService")
-        .putExtra("com.termux.RUN_COMMAND_PATH", "/data/data/com.termux/files/usr/bin/bash")
-        .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"-c", cmd})
-        .putExtra("com.termux.RUN_COMMAND_WORKDIR", folder)
+        .putExtra("com.termux.RUN_COMMAND_PATH", TERMUX_BIN + "proot-distro")
+        .putExtra("com.termux.RUN_COMMAND_ARGUMENTS", new String[]{"login", "ubuntu", "--shared-tmp",
+          "--bind", folder + ":" + folder, "--", "bash", "-lc", asset("run.sh"), "_",
+          folder, msg, session, allow ? "1" : "0", asset("guard.sh")})
         .putExtra("com.termux.RUN_COMMAND_BACKGROUND", true)
         .putExtra("com.termux.RUN_COMMAND_PENDING_INTENT", pi));
-      Bundle b = q.poll(120, TimeUnit.SECONDS);
-      if (b == null) return "Tempo esgotado (120 s) esperando o Termux.";
-      String out = "saída:\n" + b.getString("stdout", "") + "\nerros:\n" + b.getString("stderr", "")
-        + "\ncódigo: " + b.getInt("exitCode", -1)
-        + (b.getInt("err", -1) > 0 ? "\nfalha do Termux: " + b.getString("errmsg") : "");
-      if (out.length() > 8000) out = out.substring(0, 8000) + "\n[cortado]";
-      say(out.length() > 1500 ? out.substring(0, 1500) + "\n[cortado na tela]" : out);
-      return out;
     } catch (Exception e) {
       ResultReceiver.Q.remove(id);
-      return "Não consegui chamar o Termux (" + e + "). Confira a permissão RUN_COMMAND e allow-external-apps=true.";
+      throw new Exception("Não consegui chamar o Termux (" + e + "). Confira a permissão e allow-external-apps=true.");
     }
+    Bundle b = q.poll(15, TimeUnit.MINUTES);
+    if (b == null) throw new Exception("Tempo esgotado (15 min).");
+    if (b.getInt("err", -1) > 0) throw new Exception("Falha do Termux: " + b.getString("errmsg"));
+    return b.getString("stdout", "") + (b.getInt("exitCode", 0) != 0 ? "\n" + b.getString("stderr", "") : "");
   }
 
-  /** Heurística: true se o comando parece tocar algo fora da pasta. Não vê dentro de scripts nem symlinks. */
-  static boolean outside(String cmd, String dir) {
-    if (cmd.contains("$") || cmd.contains("`")) return true; // expansão: não dá para saber o destino
-    for (String t : cmd.split("[\\s;|&<>()]+")) {
-      t = t.replaceAll("^['\"]+|['\"]+$", "");
-      if (t.contains("=")) t = t.substring(t.indexOf('=') + 1);
-      if (t.isEmpty() || t.equals("/dev/null")) continue;
-      if (ASK.contains(t) || t.startsWith("~")) return true;
-      String p = Paths.get(t.startsWith("/") ? t : dir + "/" + t).normalize().toString();
-      if (!p.equals(dir) && !p.startsWith(dir + "/")) return true;
-    }
-    return false;
+  /** O proot pode imprimir avisos antes; o JSON do Claude é a última linha que começa com '{'. */
+  static JSONObject parse(String out) {
+    String[] ls = out.split("\n");
+    for (int i = ls.length - 1; i >= 0; i--)
+      if (ls[i].startsWith("{")) try { return new JSONObject(ls[i]); } catch (JSONException e) { return null; }
+    return null;
   }
 
-  boolean ask(String cmd) {
+  String asset(String n) throws Exception {
+    try (InputStream is = getAssets().open(n)) { return new Scanner(is, "UTF-8").useDelimiter("\\A").next(); }
+  }
+
+  boolean ask(String cmds) {
     CountDownLatch l = new CountDownLatch(1);
     boolean[] ok = {false};
     runOnUiThread(() -> new AlertDialog.Builder(this).setTitle("Fora da pasta escolhida")
-      .setMessage("Permitir este comando?\n\n" + cmd).setCancelable(false)
+      .setMessage("O Claude quer rodar:\n\n" + cmds + "\nPermitir?").setCancelable(false)
       .setPositiveButton("Permitir", (d, w) -> { ok[0] = true; l.countDown(); })
       .setNegativeButton("Negar", (d, w) -> l.countDown()).show());
     try { l.await(); } catch (InterruptedException e) { return false; }
     return ok[0];
   }
 
+  static String cut(String s, int n) { return s.length() > n ? s.substring(0, n) + "\n[cortado]" : s; }
+
   void say(String s) {
     runOnUiThread(() -> { log.append(s + "\n\n"); sv.post(() -> sv.fullScroll(ScrollView.FOCUS_DOWN)); });
   }
-
-  void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_LONG).show(); }
 }

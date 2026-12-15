@@ -7,7 +7,7 @@ rm -rf out && mkdir -p out/cls
 $BT/aapt2 link -o out/base.apk -I $JAR --manifest AndroidManifest.xml --min-sdk-version 24 --target-sdk-version 34
 javac -nowarn -source 8 -target 8 -cp $JAR -d out/cls src/app/claudetermux/*.java 2>&1 | grep -v '^warning\|^Note\|^Picked' || true
 $BT/d8 --lib $JAR --min-api 24 --output out out/cls/app/claudetermux/*.class
-(cd out && zip -q base.apk classes.dex)
+cp -r assets out/assets; (cd out && zip -qr base.apk classes.dex assets)
 $BT/zipalign -f 4 out/base.apk out/al.apk
 [ -f debug.keystore ] || keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias k -dname CN=debug -keyalg RSA -validity 10000 >/dev/null 2>&1
 $BT/apksigner sign --ks debug.keystore --ks-pass pass:android --out ClaudeTermux.apk out/al.apk
