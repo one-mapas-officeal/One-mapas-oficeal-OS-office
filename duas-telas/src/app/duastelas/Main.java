@@ -1,6 +1,11 @@
 package app.duastelas;
 
 import android.app.Activity;
+import android.app.ActivityOptions;
+import android.app.AlertDialog;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import java.util.List;
 import android.app.Presentation;
 import android.content.Context;
 import android.content.Intent;
@@ -33,10 +38,19 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
     TextView status;
     WebView phoneWeb;
     ImageView mirror;
+    boolean appMode;      // TV está mostrando um app (não a Presentation)
+    Display appDisp;
+    Bitmap appShot;
+    float dx, dy; long dt;
     View tvControls;
     final Handler ui = new Handler(Looper.getMainLooper());
     final Runnable loop = this::tick;
     void tick() {
+        if (appMode) {
+            if (Acc.inst != null && appDisp != null) Acc.inst.shot(appDisp.getDisplayId(), b -> { appShot = b; mirror.setImageBitmap(b); });
+            ui.postDelayed(loop, 700); // o Android limita screenshots a ~3 por segundo
+            return;
+        }
         if (tv == null) return;
         tv.snapshot(mirror, ui);
         ui.postDelayed(loop, 400);
@@ -55,6 +69,7 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
         root.addView(status);
         root.addView(btn("Conectar TV (Transmitir / Smart View)", v ->
             startActivity(new Intent(Settings.ACTION_CAST_SETTINGS))));
+        root.addView(btn("Abrir app na TV", v -> pickApp()));
         root.addView(btn("Escolher vídeo para a TV", v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(i, PICK_VIDEO);
@@ -75,7 +90,7 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
         mirror = new ImageView(this);
         mirror.setBackgroundColor(0xFF000000);
         mirror.setVisibility(View.GONE);
-        mirror.setOnTouchListener((v, e) -> { if (tv != null) tv.touch(e, mirror); return true; });
+        mirror.setOnTouchListener((v, e) -> { if (appMode) appTouch(e); else if (tv != null) tv.touch(e, mirror); return true; });
         LinearLayout tvc = new LinearLayout(this);
         tvc.setOrientation(LinearLayout.VERTICAL);
         tvc.setVisibility(View.GONE);
@@ -148,10 +163,51 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
     }
 
     void stopTv() {
+        appMode = false;
         ui.removeCallbacks(loop);
         if (tv != null) { tv.dismiss(); tv = null; }
         mirror.setVisibility(View.GONE);
         tvControls.setVisibility(View.GONE);
+    }
+
+    /** Lista os apps e abre o escolhido na tela da TV (ActivityOptions.setLaunchDisplayId). */
+    void pickApp() {
+        Display d = tvDisplay();
+        if (d == null) { Toast.makeText(this, "Conecte a TV primeiro", Toast.LENGTH_SHORT).show(); return; }
+        if (Acc.inst == null) {
+            Toast.makeText(this, "Ative \"Duas Telas\" em Acessibilidade para ver/controlar a TV", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            return;
+        }
+        PackageManager pm = getPackageManager();
+        List<ResolveInfo> apps = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
+        apps.sort((a, b) -> a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
+        String[] names = new String[apps.size()];
+        for (int i = 0; i < names.length; i++) names[i] = apps.get(i).loadLabel(pm).toString();
+        new AlertDialog.Builder(this).setTitle("App na TV").setItems(names, (dlg, i) -> {
+            stopTv();
+            Intent it = pm.getLaunchIntentForPackage(apps.get(i).activityInfo.packageName);
+            if (it == null) return;
+            it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+            ActivityOptions o = ActivityOptions.makeBasic();
+            o.setLaunchDisplayId(d.getDisplayId());
+            try { startActivity(it, o.toBundle()); } catch (Exception e) {
+                Toast.makeText(this, "A TV recusou abrir o app: " + e.getMessage(), Toast.LENGTH_LONG).show(); return;
+            }
+            appMode = true; appDisp = d;
+            mirror.setVisibility(View.VISIBLE);
+            ui.post(loop);
+        }).show();
+    }
+
+    /** Toque/arrasto no espelho vira gesto na tela da TV (via serviço de acessibilidade, API 33). */
+    void appTouch(MotionEvent e) {
+        if (appShot == null || Acc.inst == null || appDisp == null) return;
+        float s = Math.min((float) mirror.getWidth() / appShot.getWidth(), (float) mirror.getHeight() / appShot.getHeight());
+        float ox = (mirror.getWidth() - appShot.getWidth() * s) / 2, oy = (mirror.getHeight() - appShot.getHeight() * s) / 2;
+        float x = (e.getX() - ox) / s, y = (e.getY() - oy) / s;
+        if (e.getAction() == MotionEvent.ACTION_DOWN) { dx = x; dy = y; dt = e.getEventTime(); }
+        else if (e.getAction() == MotionEvent.ACTION_UP) Acc.inst.gesture(appDisp.getDisplayId(), dx, dy, x, y, e.getEventTime() - dt);
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {

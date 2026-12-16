@@ -5,8 +5,9 @@ cd "$(dirname "$0")"
 SDK="${ANDROID_SDK:?defina ANDROID_SDK}"
 BT=$(ls -d "$SDK"/build-tools/* | tail -1); JAR="$SDK/platforms/android-33/android.jar"
 rm -rf out && mkdir -p out/cls
-"$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -o out/base.apk
-javac -source 8 -target 8 -cp "$JAR" -d out/cls src/app/duastelas/*.java 2>&1 | grep -v warning || true
+"$BT/aapt2" compile --dir res -o out/res.zip
+"$BT/aapt2" link -I "$JAR" --manifest AndroidManifest.xml -o out/base.apk out/res.zip
+javac --release 11 -cp "$JAR" -d out/cls src/app/duastelas/*.java 2>&1 | grep -v warning || true
 "$BT/d8" --lib "$JAR" --output out out/cls/app/duastelas/*.class
 (cd out && zip -q base.apk classes.dex)
 "$BT/zipalign" -f 4 out/base.apk out/al.apk
