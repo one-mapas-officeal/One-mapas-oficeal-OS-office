@@ -8,7 +8,16 @@ import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
+import android.graphics.Bitmap;
+import android.graphics.drawable.BitmapDrawable;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Display;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.PixelCopy;
+import android.view.Window;
+import org.json.JSONObject;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
@@ -23,6 +32,15 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
     TvScreen tv;          // conteúdo atual na TV (null = nada)
     TextView status;
     WebView phoneWeb;
+    ImageView mirror;
+    View tvControls;
+    final Handler ui = new Handler(Looper.getMainLooper());
+    final Runnable loop = this::tick;
+    void tick() {
+        if (tv == null) return;
+        tv.snapshot(mirror, ui);
+        ui.postDelayed(loop, 400);
+    }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -52,6 +70,29 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
         row.addView(btn("Play/Pausa", v -> { if (tv != null) tv.toggle(); }), new LinearLayout.LayoutParams(0, -2, 1));
         row.addView(btn("Parar TV", v -> stopTv()), new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(row);
+
+        // Espelho da TV: vê a tela da TV e toca nela para controlar (só site; vídeo só espelha).
+        mirror = new ImageView(this);
+        mirror.setBackgroundColor(0xFF000000);
+        mirror.setVisibility(View.GONE);
+        mirror.setOnTouchListener((v, e) -> { if (tv != null) tv.touch(e, mirror); return true; });
+        LinearLayout tvc = new LinearLayout(this);
+        tvc.setOrientation(LinearLayout.VERTICAL);
+        tvc.setVisibility(View.GONE);
+        tvControls = tvc;
+        LinearLayout r2 = new LinearLayout(this);
+        r2.addView(btn("Voltar", v -> { if (tv != null) tv.key(KeyEvent.KEYCODE_BACK); }), new LinearLayout.LayoutParams(0, -2, 1));
+        r2.addView(btn("Recarregar", v -> { if (tv != null) tv.reload(); }), new LinearLayout.LayoutParams(0, -2, 1));
+        r2.addView(btn("Enter", v -> { if (tv != null) tv.key(KeyEvent.KEYCODE_ENTER); }), new LinearLayout.LayoutParams(0, -2, 1));
+        tvc.addView(r2);
+        EditText typ = new EditText(this);
+        typ.setHint("Digitar na TV (toque no campo da TV antes)");
+        typ.setSingleLine(true);
+        typ.setImeOptions(EditorInfo.IME_ACTION_SEND);
+        typ.setOnEditorActionListener((t, a, e) -> { if (tv != null) tv.type(t.getText().toString()); t.setText(""); return true; });
+        tvc.addView(typ);
+        root.addView(tvc);
+        root.addView(mirror, new LinearLayout.LayoutParams(-1, 0, 1));
 
         // Metade do celular: outra coisa, independente da TV.
         EditText phoneUrl = new EditText(this);
@@ -101,9 +142,17 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
         stopTv();
         tv = new TvScreen(this, d, video, url);
         tv.show();
+        mirror.setVisibility(View.VISIBLE);
+        tvControls.setVisibility(url != null ? View.VISIBLE : View.GONE);
+        ui.post(loop);
     }
 
-    void stopTv() { if (tv != null) { tv.dismiss(); tv = null; } }
+    void stopTv() {
+        ui.removeCallbacks(loop);
+        if (tv != null) { tv.dismiss(); tv = null; }
+        mirror.setVisibility(View.GONE);
+        tvControls.setVisibility(View.GONE);
+    }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
         if (req == PICK_VIDEO && res == RESULT_OK && data != null) showOnTv(data.getData(), null);
@@ -118,6 +167,9 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
     static class TvScreen extends Presentation {
         final Uri video; final String url;
         VideoView vv;
+        WebView web;
+        Bitmap last;
+        boolean copying;
         TvScreen(Context c, Display d, Uri video, String url) { super(c, d); this.video = video; this.url = url; }
 
         @Override protected void onCreate(Bundle b) {
@@ -128,13 +180,48 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
                 vv.setOnPreparedListener(m -> vv.start());
                 setContentView(vv, new ViewGroup.LayoutParams(-1, -1));
             } else {
-                WebView w = new WebView(getContext());
+                WebView w = web = new WebView(getContext());
                 w.getSettings().setJavaScriptEnabled(true);
                 w.getSettings().setMediaPlaybackRequiresUserGesture(false);
                 w.setWebViewClient(new WebViewClient());
                 w.loadUrl(url);
                 setContentView(w);
             }
+        }
+        void key(int code) {
+            if (web == null) return;
+            web.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_DOWN, code));
+            web.dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP, code));
+        }
+        void reload() { if (web != null) web.reload(); }
+        void type(String t) {
+            if (web != null) web.evaluateJavascript("(function(t){var a=document.activeElement;if(a){a.value=(a.value||'')+t;"
+                + "a.dispatchEvent(new Event('input',{bubbles:true}));}})(" + JSONObject.quote(t) + ")", null);
+        }
+        /** Copia a janela da TV para o ImageView do celular (API 26+). */
+        void snapshot(ImageView iv, Handler h) {
+            Window w = getWindow();
+            if (copying || w == null || w.getDecorView().getWidth() == 0) return;
+            Bitmap b = Bitmap.createBitmap(w.getDecorView().getWidth() / 2, w.getDecorView().getHeight() / 2, Bitmap.Config.ARGB_8888);
+            copying = true;
+            try {
+                PixelCopy.request(w, b, r -> {
+                    copying = false;
+                    if (r == PixelCopy.SUCCESS) { last = b; iv.setImageBitmap(b); }
+                }, h);
+            } catch (IllegalArgumentException e) { copying = false; }
+        }
+        /** Toque no espelho vira toque na página da TV. */
+        void touch(MotionEvent e, ImageView iv) {
+            if (web == null || last == null) return;
+            float s = Math.min((float) iv.getWidth() / last.getWidth(), (float) iv.getHeight() / last.getHeight());
+            float ox = (iv.getWidth() - last.getWidth() * s) / 2, oy = (iv.getHeight() - last.getHeight() * s) / 2;
+            float k = (float) web.getWidth() / last.getWidth();
+            MotionEvent m = MotionEvent.obtain(e);
+            m.setLocation(Math.max(0, Math.min(web.getWidth() - 1, (e.getX() - ox) / s * k)),
+                          Math.max(0, Math.min(web.getHeight() - 1, (e.getY() - oy) / s * k)));
+            web.dispatchTouchEvent(m);
+            m.recycle();
         }
         void toggle() { if (vv != null) { if (vv.isPlaying()) vv.pause(); else vv.start(); } }
     }
