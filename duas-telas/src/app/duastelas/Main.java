@@ -70,6 +70,18 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
         root.addView(btn("Conectar TV (Transmitir / Smart View)", v ->
             startActivity(new Intent(Settings.ACTION_CAST_SETTINGS))));
         root.addView(btn("Abrir app na TV", v -> pickApp()));
+        root.addView(btn("Ver/controlar o app da TV (opcional)", v -> {
+            if (!appMode) { Toast.makeText(this, "Abra um app na TV primeiro", Toast.LENGTH_SHORT).show(); return; }
+            if (Acc.inst == null) {
+                Toast.makeText(this, "Ative \"Duas Telas\" em Acessibilidade", Toast.LENGTH_LONG).show();
+                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                return;
+            }
+            boolean on = mirror.getVisibility() == View.VISIBLE;
+            mirror.setVisibility(on ? View.GONE : View.VISIBLE);
+            ui.removeCallbacks(loop);
+            if (!on) ui.post(loop);
+        }));
         root.addView(btn("Escolher vídeo para a TV", v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(i, PICK_VIDEO);
@@ -174,11 +186,6 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
     void pickApp() {
         Display d = tvDisplay();
         if (d == null) { Toast.makeText(this, "Conecte a TV primeiro", Toast.LENGTH_SHORT).show(); return; }
-        if (Acc.inst == null) {
-            Toast.makeText(this, "Ative \"Duas Telas\" em Acessibilidade para ver/controlar a TV", Toast.LENGTH_LONG).show();
-            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-            return;
-        }
         PackageManager pm = getPackageManager();
         List<ResolveInfo> apps = pm.queryIntentActivities(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0);
         apps.sort((a, b) -> a.loadLabel(pm).toString().compareToIgnoreCase(b.loadLabel(pm).toString()));
@@ -194,9 +201,7 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
             try { startActivity(it, o.toBundle()); } catch (Exception e) {
                 Toast.makeText(this, "A TV recusou abrir o app: " + e.getMessage(), Toast.LENGTH_LONG).show(); return;
             }
-            appMode = true; appDisp = d;
-            mirror.setVisibility(View.VISIBLE);
-            ui.post(loop);
+            appMode = true; appDisp = d; // celular segue normal; espelho só se o usuário pedir
         }).show();
     }
 
