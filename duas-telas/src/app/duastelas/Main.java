@@ -38,6 +38,8 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
     TextView status;
     WebView phoneWeb;
     ImageView mirror;
+    LinearLayout phoneBox;
+    boolean tabTv;        // aba TV aberta: espelho ocupa a tela toda
     boolean appMode;      // TV está mostrando um app (não a Presentation)
     Display appDisp;
     Bitmap appShot;
@@ -70,18 +72,10 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
         root.addView(btn("Conectar TV (Transmitir / Smart View)", v ->
             startActivity(new Intent(Settings.ACTION_CAST_SETTINGS))));
         root.addView(btn("Abrir app na TV", v -> pickApp()));
-        root.addView(btn("Ver/controlar o app da TV (opcional)", v -> {
-            if (!appMode) { Toast.makeText(this, "Abra um app na TV primeiro", Toast.LENGTH_SHORT).show(); return; }
-            if (Acc.inst == null) {
-                Toast.makeText(this, "Ative \"Duas Telas\" em Acessibilidade", Toast.LENGTH_LONG).show();
-                startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                return;
-            }
-            boolean on = mirror.getVisibility() == View.VISIBLE;
-            mirror.setVisibility(on ? View.GONE : View.VISIBLE);
-            ui.removeCallbacks(loop);
-            if (!on) ui.post(loop);
-        }));
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.addView(btn("Aba Celular", v -> tab(false)), new LinearLayout.LayoutParams(0, -2, 1));
+        tabs.addView(btn("Aba TV (ver e clicar)", v -> tab(true)), new LinearLayout.LayoutParams(0, -2, 1));
+        root.addView(tabs);
         root.addView(btn("Escolher vídeo para a TV", v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(i, PICK_VIDEO);
@@ -110,6 +104,7 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
         LinearLayout r2 = new LinearLayout(this);
         r2.addView(btn("Voltar", v -> { if (tv != null) tv.key(KeyEvent.KEYCODE_BACK); }), new LinearLayout.LayoutParams(0, -2, 1));
         r2.addView(btn("Recarregar", v -> { if (tv != null) tv.reload(); }), new LinearLayout.LayoutParams(0, -2, 1));
+        r2.addView(btn("Apagar", v -> { if (tv != null) tv.key(KeyEvent.KEYCODE_DEL); }), new LinearLayout.LayoutParams(0, -2, 1));
         r2.addView(btn("Enter", v -> { if (tv != null) tv.key(KeyEvent.KEYCODE_ENTER); }), new LinearLayout.LayoutParams(0, -2, 1));
         tvc.addView(r2);
         EditText typ = new EditText(this);
@@ -122,17 +117,20 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
         root.addView(mirror, new LinearLayout.LayoutParams(-1, 0, 1));
 
         // Metade do celular: outra coisa, independente da TV.
+        phoneBox = new LinearLayout(this);
+        phoneBox.setOrientation(LinearLayout.VERTICAL);
         EditText phoneUrl = new EditText(this);
         phoneUrl.setHint("Site só no celular");
         phoneUrl.setSingleLine(true);
         phoneUrl.setImeOptions(EditorInfo.IME_ACTION_GO);
-        root.addView(phoneUrl);
+        phoneBox.addView(phoneUrl);
         phoneWeb = new WebView(this);
         phoneWeb.getSettings().setJavaScriptEnabled(true);
         phoneWeb.setWebViewClient(new WebViewClient());
         phoneWeb.loadUrl("https://www.google.com");
         phoneUrl.setOnEditorActionListener((t, a, e) -> { phoneWeb.loadUrl(norm(t.getText().toString())); return true; });
-        root.addView(phoneWeb, new LinearLayout.LayoutParams(-1, 0, 1));
+        phoneBox.addView(phoneWeb, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(phoneBox, new LinearLayout.LayoutParams(-1, 0, 1));
 
         setContentView(root);
         refresh();
@@ -169,17 +167,29 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
         stopTv();
         tv = new TvScreen(this, d, video, url);
         tv.show();
-        mirror.setVisibility(View.VISIBLE);
-        tvControls.setVisibility(url != null ? View.VISIBLE : View.GONE);
-        ui.post(loop);
+        tab(true);
+    }
+
+    void tab(boolean toTv) {
+        tabTv = toTv;
+        if (tabTv && appMode && Acc.inst == null) {
+            Toast.makeText(this, "Ative \"Duas Telas\" em Acessibilidade para ver/clicar no app da TV", Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+            tabTv = false;
+        }
+        boolean show = tabTv && (tv != null || appMode);
+        if (tabTv && !show) Toast.makeText(this, "Nada aberto na TV ainda", Toast.LENGTH_SHORT).show();
+        mirror.setVisibility(show ? View.VISIBLE : View.GONE);
+        tvControls.setVisibility(show && tv != null && tv.web != null ? View.VISIBLE : View.GONE);
+        phoneBox.setVisibility(show ? View.GONE : View.VISIBLE);
+        ui.removeCallbacks(loop);
+        if (show) ui.post(loop);
     }
 
     void stopTv() {
         appMode = false;
-        ui.removeCallbacks(loop);
         if (tv != null) { tv.dismiss(); tv = null; }
-        mirror.setVisibility(View.GONE);
-        tvControls.setVisibility(View.GONE);
+        tab(false);
     }
 
     /** Lista os apps e abre o escolhido na tela da TV (ActivityOptions.setLaunchDisplayId). */
