@@ -38,13 +38,12 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
     TextView status;
     WebView phoneWeb;
     ImageView mirror;
-    LinearLayout phoneBox;
+    LinearLayout pagePhone, pageTv;
     boolean tabTv;        // aba TV aberta: espelho ocupa a tela toda
     boolean appMode;      // TV está mostrando um app (não a Presentation)
     Display appDisp;
     Bitmap appShot;
     float dx, dy; long dt;
-    View tvControls;
     final Handler ui = new Handler(Looper.getMainLooper());
     final Runnable loop = this::tick;
     void tick() {
@@ -67,70 +66,64 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(16, 16, 16, 16);
 
-        status = new TextView(this);
-        root.addView(status);
-        root.addView(btn("Conectar TV (Transmitir / Smart View)", v ->
-            startActivity(new Intent(Settings.ACTION_CAST_SETTINGS))));
-        root.addView(btn("Abrir app na TV", v -> pickApp()));
+        // Abas de verdade: cada uma ocupa a tela inteira.
         LinearLayout tabs = new LinearLayout(this);
-        tabs.addView(btn("Aba Celular", v -> tab(false)), new LinearLayout.LayoutParams(0, -2, 1));
-        tabs.addView(btn("Aba TV (ver e clicar)", v -> tab(true)), new LinearLayout.LayoutParams(0, -2, 1));
+        tabs.addView(btn("Celular", v -> tab(false)), new LinearLayout.LayoutParams(0, -2, 1));
+        tabs.addView(btn("TV (ver, clicar e digitar)", v -> tab(true)), new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(tabs);
-        root.addView(btn("Escolher vídeo para a TV", v -> {
+
+        // ---- Aba Celular ----
+        pagePhone = new LinearLayout(this);
+        pagePhone.setOrientation(LinearLayout.VERTICAL);
+        status = new TextView(this);
+        pagePhone.addView(status);
+        pagePhone.addView(btn("Conectar TV (Transmitir / Smart View)", v ->
+            startActivity(new Intent(Settings.ACTION_CAST_SETTINGS))));
+        pagePhone.addView(btn("Abrir app na TV", v -> pickApp()));
+        pagePhone.addView(btn("Escolher vídeo para a TV", v -> {
             Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("video/*").addCategory(Intent.CATEGORY_OPENABLE);
             startActivityForResult(i, PICK_VIDEO);
         }));
-
         EditText tvUrl = new EditText(this);
         tvUrl.setHint("Site para a TV (ex: youtube.com)");
         tvUrl.setSingleLine(true);
-        root.addView(tvUrl);
-        root.addView(btn("Mostrar site na TV", v -> showOnTv(null, norm(tvUrl.getText().toString()))));
-
+        pagePhone.addView(tvUrl);
+        pagePhone.addView(btn("Mostrar site na TV", v -> showOnTv(null, norm(tvUrl.getText().toString()))));
         LinearLayout row = new LinearLayout(this);
         row.addView(btn("Play/Pausa", v -> { if (tv != null) tv.toggle(); }), new LinearLayout.LayoutParams(0, -2, 1));
         row.addView(btn("Parar TV", v -> stopTv()), new LinearLayout.LayoutParams(0, -2, 1));
-        root.addView(row);
-
-        // Espelho da TV: vê a tela da TV e toca nela para controlar (só site; vídeo só espelha).
-        mirror = new ImageView(this);
-        mirror.setBackgroundColor(0xFF000000);
-        mirror.setVisibility(View.GONE);
-        mirror.setOnTouchListener((v, e) -> { if (appMode) appTouch(e); else if (tv != null) tv.touch(e, mirror); return true; });
-        LinearLayout tvc = new LinearLayout(this);
-        tvc.setOrientation(LinearLayout.VERTICAL);
-        tvc.setVisibility(View.GONE);
-        tvControls = tvc;
-        LinearLayout r2 = new LinearLayout(this);
-        r2.addView(btn("Voltar", v -> { if (tv != null) tv.key(KeyEvent.KEYCODE_BACK); }), new LinearLayout.LayoutParams(0, -2, 1));
-        r2.addView(btn("Recarregar", v -> { if (tv != null) tv.reload(); }), new LinearLayout.LayoutParams(0, -2, 1));
-        r2.addView(btn("Apagar", v -> { if (tv != null) tv.key(KeyEvent.KEYCODE_DEL); }), new LinearLayout.LayoutParams(0, -2, 1));
-        r2.addView(btn("Enter", v -> { if (tv != null) tv.key(KeyEvent.KEYCODE_ENTER); }), new LinearLayout.LayoutParams(0, -2, 1));
-        tvc.addView(r2);
-        EditText typ = new EditText(this);
-        typ.setHint("Digitar na TV (toque no campo da TV antes)");
-        typ.setSingleLine(true);
-        typ.setImeOptions(EditorInfo.IME_ACTION_SEND);
-        typ.setOnEditorActionListener((t, a, e) -> { if (tv != null) tv.type(t.getText().toString()); t.setText(""); return true; });
-        tvc.addView(typ);
-        root.addView(tvc);
-        root.addView(mirror, new LinearLayout.LayoutParams(-1, 0, 1));
-
-        // Metade do celular: outra coisa, independente da TV.
-        phoneBox = new LinearLayout(this);
-        phoneBox.setOrientation(LinearLayout.VERTICAL);
+        pagePhone.addView(row);
         EditText phoneUrl = new EditText(this);
         phoneUrl.setHint("Site só no celular");
         phoneUrl.setSingleLine(true);
         phoneUrl.setImeOptions(EditorInfo.IME_ACTION_GO);
-        phoneBox.addView(phoneUrl);
+        pagePhone.addView(phoneUrl);
         phoneWeb = new WebView(this);
         phoneWeb.getSettings().setJavaScriptEnabled(true);
         phoneWeb.setWebViewClient(new WebViewClient());
         phoneWeb.loadUrl("https://www.google.com");
         phoneUrl.setOnEditorActionListener((t, a, e) -> { phoneWeb.loadUrl(norm(t.getText().toString())); return true; });
-        phoneBox.addView(phoneWeb, new LinearLayout.LayoutParams(-1, 0, 1));
-        root.addView(phoneBox, new LinearLayout.LayoutParams(-1, 0, 1));
+        pagePhone.addView(phoneWeb, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(pagePhone, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        // ---- Aba TV: o que está na TV, tela cheia. Toque = clique; teclado do celular = digita no campo do site. ----
+        pageTv = new LinearLayout(this);
+        pageTv.setOrientation(LinearLayout.VERTICAL);
+        pageTv.setVisibility(View.GONE);
+        LinearLayout r2 = new LinearLayout(this);
+        r2.addView(btn("Voltar", v -> { if (tv != null) tv.key(KeyEvent.KEYCODE_BACK); }), new LinearLayout.LayoutParams(0, -2, 1));
+        r2.addView(btn("Recarregar", v -> { if (tv != null) tv.reload(); }), new LinearLayout.LayoutParams(0, -2, 1));
+        r2.addView(btn("Teclado", v -> showKeyboard()), new LinearLayout.LayoutParams(0, -2, 1));
+        pageTv.addView(r2);
+        mirror = new Mirror(this);
+        mirror.setBackgroundColor(0xFF000000);
+        mirror.setOnTouchListener((v, e) -> {
+            if (appMode) appTouch(e); else if (tv != null) tv.touch(e, mirror);
+            if (e.getAction() == MotionEvent.ACTION_UP && !appMode) showKeyboard();
+            return true;
+        });
+        pageTv.addView(mirror, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(pageTv, new LinearLayout.LayoutParams(-1, 0, 1));
 
         setContentView(root);
         refresh();
@@ -179,11 +172,44 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
         }
         boolean show = tabTv && (tv != null || appMode);
         if (tabTv && !show) Toast.makeText(this, "Nada aberto na TV ainda", Toast.LENGTH_SHORT).show();
-        mirror.setVisibility(show ? View.VISIBLE : View.GONE);
-        tvControls.setVisibility(show && tv != null && tv.web != null ? View.VISIBLE : View.GONE);
-        phoneBox.setVisibility(show ? View.GONE : View.VISIBLE);
+        pageTv.setVisibility(show ? View.VISIBLE : View.GONE);
+        pagePhone.setVisibility(show ? View.GONE : View.VISIBLE);
         ui.removeCallbacks(loop);
-        if (show) ui.post(loop);
+        if (show) { ui.post(loop); showKeyboard(); }
+        else ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+            .hideSoftInputFromWindow(pagePhone.getWindowToken(), 0);
+    }
+
+    void showKeyboard() {
+        mirror.requestFocus();
+        ((android.view.inputmethod.InputMethodManager) getSystemService(INPUT_METHOD_SERVICE)).showSoftInput(mirror, 0);
+    }
+
+    /** Teclado do celular -> campo focado do site na TV. */
+    void typeTv(String t) { if (tv != null) tv.type(t); }
+    void keyTv(int code) { if (tv != null) { if (code == KeyEvent.KEYCODE_DEL) tv.del(); else tv.key(code); } }
+
+    /** Vista que aceita o teclado do celular e repassa cada tecla para a TV. */
+    static class Mirror extends ImageView {
+        Mirror(Main m) { super(m); setFocusable(true); setFocusableInTouchMode(true); }
+        @Override public boolean onCheckIsTextEditor() { return true; }
+        @Override public android.view.inputmethod.InputConnection onCreateInputConnection(EditorInfo o) {
+            o.inputType = android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                | android.text.InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD;
+            o.imeOptions = EditorInfo.IME_FLAG_NO_FULLSCREEN | EditorInfo.IME_FLAG_NO_EXTRACT_UI;
+            return new Conn(this, (Main) getContext());
+        }
+        @Override public boolean onKeyDown(int k, KeyEvent e) { ((Main) getContext()).keyTv(k); return true; }
+    }
+
+    static class Conn extends android.view.inputmethod.BaseInputConnection {
+        final Main m;
+        Conn(View v, Main m) { super(v, false); this.m = m; }
+        @Override public boolean commitText(CharSequence t, int p) { m.typeTv(t.toString()); return true; }
+        @Override public boolean setComposingText(CharSequence t, int p) { return true; }
+        @Override public boolean finishComposingText() { return true; }
+        @Override public boolean deleteSurroundingText(int a, int b) { for (int i = 0; i < Math.max(1, a); i++) m.keyTv(KeyEvent.KEYCODE_DEL); return true; }
+        @Override public boolean sendKeyEvent(KeyEvent e) { if (e.getAction() == KeyEvent.ACTION_DOWN) m.keyTv(e.getKeyCode()); return true; }
     }
 
     void stopTv() {
@@ -266,9 +292,10 @@ public class Main extends Activity implements DisplayManager.DisplayListener {
         }
         void reload() { if (web != null) web.reload(); }
         void type(String t) {
-            if (web != null) web.evaluateJavascript("(function(t){var a=document.activeElement;if(a){a.value=(a.value||'')+t;"
-                + "a.dispatchEvent(new Event('input',{bubbles:true}));}})(" + JSONObject.quote(t) + ")", null);
+            if (web != null) web.evaluateJavascript("(function(t){if(!document.execCommand('insertText',false,t)){var a=document.activeElement;"
+                + "if(a&&'value' in a){a.value+=t;a.dispatchEvent(new Event('input',{bubbles:true}));}}})(" + JSONObject.quote(t) + ")", null);
         }
+        void del() { if (web != null) web.evaluateJavascript("document.execCommand('delete')", null); }
         /** Copia a janela da TV para o ImageView do celular (API 26+). */
         void snapshot(ImageView iv, Handler h) {
             Window w = getWindow();
