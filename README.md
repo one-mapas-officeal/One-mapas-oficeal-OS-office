@@ -79,3 +79,17 @@ Sem internet, abre a tela de Wi-Fi primeiro.
 Os drivers ficam no kernel Linux. A ISO traz o **firmware** (Intel, Realtek, Atheros/Qualcomm, Broadcom, MediaTek…),
 o **`onemapas-net`** (detecta as placas PCI/USB na inicialização, carrega o driver, libera o Wi-Fi e avisa se falta firmware)
 e ajustes de estabilidade em `/etc/modprobe.d/onemapas-net.conf`.
+
+## Jogo: Vale dos Ipês
+
+Jogo de fazenda multiplayer para celular e PC, separado do OneMapas OS. Tudo em um arquivo, sem instalar nada:
+
+```
+python3 jogo/vale_dos_ipes.py           # abra http://127.0.0.1:8080
+python3 jogo/vale_dos_ipes.py --teste   # confere as regras
+```
+
+- Quem entra com o mesmo **nome de fazenda** joga junto (até 8 online). O link fica em Menu > Jogadores.
+- A **Wiki** fica no Menu e é montada com as mesmas tabelas das regras (início do arquivo).
+- Saves em `jogo/dados/` (mude com `JOGO_DADOS`). No Render grátis o disco é apagado a cada deploy ou reinício:
+  use um disco persistente para não perder as fazendas.
