@@ -80,13 +80,13 @@ Os drivers ficam no kernel Linux. A ISO traz o **firmware** (Intel, Realtek, Ath
 o **`onemapas-net`** (detecta as placas PCI/USB na inicialização, carrega o driver, libera o Wi-Fi e avisa se falta firmware)
 e ajustes de estabilidade em `/etc/modprobe.d/onemapas-net.conf`.
 
-## Jogo: Vale dos Ipês
+## Jogo: Valley das Fazendas
 
 Jogo de fazenda multiplayer para celular e PC, separado do OneMapas OS. Tudo em um arquivo, sem instalar nada:
 
 ```
-python3 jogo/vale_dos_ipes.py           # abra http://127.0.0.1:8080
-python3 jogo/vale_dos_ipes.py --teste   # confere as regras
+python3 jogo/valley_das_fazendas.py           # abra http://127.0.0.1:8080
+python3 jogo/valley_das_fazendas.py --teste   # confere as regras
 ```
 
 - Quem entra com o mesmo **nome de fazenda** joga junto (até 8 online). O link fica em Menu > Jogadores.
